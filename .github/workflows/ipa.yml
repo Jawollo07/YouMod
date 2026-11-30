@@ -156,7 +156,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential fakeroot rsync curl perl zip git wget \
-            python3 python3-pip python3-venv pipx file unzip meson ninja-build llvm ldid
+            python3 python3-pip python3-venv pipx file unzip meson ninja-build llvm
+          
+          # Ubuntu 26.04 no longer provides ldid in its enabled apt repositories.
+          # Install the upstream Procursus Linux x86_64 release and verify its checksum.
+          LDID_URL="https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_linux_x86_64"
+          LDID_SHA256="d7d8c8b06ec913b2778e3e2e0306b5383e83fafe994a3f8acf25f4a525e2a9e9"
+          sudo curl -fL --retry 3 "$LDID_URL" -o /usr/local/bin/ldid
+          echo "$LDID_SHA256  /usr/local/bin/ldid" | sha256sum --check -
+          sudo chmod 0755 /usr/local/bin/ldid
+          ldid --version || ldid -h >/dev/null
+          
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "THEOS=${{ github.workspace }}/theos" >> "$GITHUB_ENV"
 
