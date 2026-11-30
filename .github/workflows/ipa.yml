@@ -260,7 +260,7 @@ jobs:
             exit 1
           fi
           case "${@: -1}" in
-            --show-sdk-path) printf '%s\\n' "$sdk" ;;
+            --show-sdk-path) printf '%s\n' "$sdk" ;;
             clang) command -v clang ;;
             clang++) command -v clang++ ;;
             ar) command -v llvm-ar || command -v ar ;;
