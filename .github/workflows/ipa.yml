@@ -109,7 +109,7 @@ concurrency:
 jobs:
   build:
     name: Build IPA with tweaks
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     permissions:
       contents: write
 
@@ -122,7 +122,7 @@ jobs:
       - name: Install MEGA downloader
         if: ${{ startsWith(inputs.ipa_url, 'https://mega.nz/') }}
         run: |
-          brew install megatools
+          sudo apt-get install -y megatools
 
       - name: Download IPA from Mega share link
         if: ${{ startsWith(inputs.ipa_url, 'https://mega.nz/') }}
@@ -154,14 +154,16 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          brew install make ldid wget pipx
-          echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
-          echo "THEOS=${{ github.workspace }}/theos" >> $GITHUB_ENV
+          sudo apt-get update
+          sudo apt-get install -y build-essential fakeroot rsync curl perl zip git wget \
+            python3 python3-pip python3-venv pipx file unzip meson ninja-build llvm
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "THEOS=${{ github.workspace }}/theos" >> "$GITHUB_ENV"
 
       - name: Install Go
         if: ${{ inputs.gonerino }}
         run: |
-          brew install go
+          sudo apt-get install -y golang-go
 
       # Original from YTweaks
       - name: Get tweaks commit
@@ -177,7 +179,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: theos
-          key: 16.5-SDK-${{ env.THEOS_COMMIT }}
+          key: linux-16.5-SDK-${{ env.THEOS_COMMIT }}
 
       - name: Setup Theos
         if: ${{ steps.cache-theos.outputs.cache-hit != 'true' }}
@@ -240,6 +242,61 @@ jobs:
       - name: Clone YTUHD
         if: ${{ inputs.ytuhd }}
         run: git clone --quiet --depth=1 --recurse-submodules https://github.com/PoomSmart/YTUHD.git
+
+      # Theos' Linux toolchain provides an Apple-targeting Clang and ld64.lld.
+      # Use it for YTUHD's upstream scripts instead of emulating Apple's tools
+      # with the host Ubuntu compiler.
+      - name: Configure Linux iOS toolchain for YTUHD
+        if: ${{ inputs.ytuhd }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOOLCHAIN_BIN="$THEOS/toolchain/linux/iphone/bin"
+          SDK="$(find "$THEOS/sdks" -maxdepth 1 -type d -name 'iPhoneOS*.sdk' | sort -V | tail -n1)"
+
+          test -x "$TOOLCHAIN_BIN/clang"
+          test -x "$TOOLCHAIN_BIN/clang++"
+          test -n "$SDK" && test -d "$SDK"
+          echo "Using Theos Clang: $TOOLCHAIN_BIN/clang"
+          echo "Using iOS SDK: $SDK"
+          "$TOOLCHAIN_BIN/clang" --version
+
+          mkdir -p .fakebin
+          cat > .fakebin/ios-clang <<'EOF'
+          #!/usr/bin/env bash
+          set -e
+          exec "$THEOS/toolchain/linux/iphone/bin/clang" \
+            -target arm64-apple-ios11.0 -fuse-ld=lld "$@"
+          EOF
+          cat > .fakebin/ios-clang++ <<'EOF'
+          #!/usr/bin/env bash
+          set -e
+          exec "$THEOS/toolchain/linux/iphone/bin/clang++" \
+            -target arm64-apple-ios11.0 -fuse-ld=lld "$@"
+          EOF
+          cat > .fakebin/xcrun <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          TOOLCHAIN_BIN="$THEOS/toolchain/linux/iphone/bin"
+          SDK="$(find "$THEOS/sdks" -maxdepth 1 -type d -name 'iPhoneOS*.sdk' | sort -V | tail -n1)"
+          case " $* " in
+            *" --show-sdk-path "*) printf '%s\\n' "$SDK" ;;
+            *" --show-sdk-version "*) printf '%s\\n' "16.5" ;;
+            *" --find clang++ "*) printf '%s\\n' "$GITHUB_WORKSPACE/.fakebin/ios-clang++" ;;
+            *" --find clang "*) printf '%s\\n' "$GITHUB_WORKSPACE/.fakebin/ios-clang" ;;
+            *" --find ar "*) command -v llvm-ar ;;
+            *" --find strip "*) command -v llvm-strip ;;
+            *" --find nm "*) command -v llvm-nm ;;
+            *" --find ld "*) find "$TOOLCHAIN_BIN" -maxdepth 1 -name 'ld64.lld' -print -quit ;;
+            *) echo "Unsupported xcrun arguments: $*" >&2; exit 2 ;;
+          esac
+          EOF
+          chmod +x .fakebin/ios-clang .fakebin/ios-clang++ .fakebin/xcrun
+          echo "$GITHUB_WORKSPACE/.fakebin" >> "$GITHUB_PATH"
+
+          # YTUHD's upstream scripts use macOS-only sysctl for CPU count.
+          sed -i 's/sysctl -n hw.ncpu/nproc/g' YTUHD/vendor/build_libvpx.sh
+          sed -i 's/sysctl -n hw.ncpu/nproc/g' YTUHD/vendor/build_dav1d.sh
 
       - name: Clone Return-YouTube-Dislikes
         if: ${{ inputs.ryd }}
@@ -307,7 +364,6 @@ jobs:
         if: ${{ inputs.ytuhd }}
         run: |
           cd YTUHD
-          brew install meson ninja
           make libvpx dav1d
           make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless SIDELOAD=1
           mv packages/*.deb ${{ github.workspace }}/ytuhd.deb
