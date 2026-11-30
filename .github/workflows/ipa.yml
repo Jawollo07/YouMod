@@ -265,14 +265,28 @@ jobs:
           cat > .fakebin/ios-clang <<'EOF'
           #!/usr/bin/env bash
           set -e
+          args=()
+          skip_arch=0
+          for arg in "$@"; do
+            if [[ "$skip_arch" == 1 ]]; then skip_arch=0; continue; fi
+            if [[ "$arg" == "-arch" ]]; then skip_arch=1; continue; fi
+            args+=("$arg")
+          done
           exec "$THEOS/toolchain/linux/iphone/bin/clang" \
-            -target arm64-apple-ios11.0 -fuse-ld=lld "$@"
+            -target arm64-apple-ios11.0 -fuse-ld=lld "${args[@]}"
           EOF
           cat > .fakebin/ios-clang++ <<'EOF'
           #!/usr/bin/env bash
           set -e
+          args=()
+          skip_arch=0
+          for arg in "$@"; do
+            if [[ "$skip_arch" == 1 ]]; then skip_arch=0; continue; fi
+            if [[ "$arg" == "-arch" ]]; then skip_arch=1; continue; fi
+            args+=("$arg")
+          done
           exec "$THEOS/toolchain/linux/iphone/bin/clang++" \
-            -target arm64-apple-ios11.0 -fuse-ld=lld "$@"
+            -target arm64-apple-ios11.0 -fuse-ld=lld "${args[@]}"
           EOF
           cat > .fakebin/xcrun <<'EOF'
           #!/usr/bin/env bash
@@ -297,6 +311,11 @@ jobs:
           # YTUHD's upstream scripts use macOS-only sysctl for CPU count.
           sed -i 's/sysctl -n hw.ncpu/nproc/g' YTUHD/vendor/build_libvpx.sh
           sed -i 's/sysctl -n hw.ncpu/nproc/g' YTUHD/vendor/build_dav1d.sh
+          # dav1d's Meson cross-file calls clang directly, unlike libvpx's xcrun-based script.
+          sed -i "s/'clang', '-arch', 'arm64'/'ios-clang', '-arch', 'arm64'/g" YTUHD/vendor/build_dav1d.sh
+          sed -i "s/'clang++', '-arch', 'arm64'/'ios-clang++', '-arch', 'arm64'/g" YTUHD/vendor/build_dav1d.sh
+          sed -i "s/ar = 'ar'/ar = 'llvm-ar'/g" YTUHD/vendor/build_dav1d.sh
+          sed -i "s/strip = 'strip'/strip = 'llvm-strip'/g" YTUHD/vendor/build_dav1d.sh
 
       - name: Clone Return-YouTube-Dislikes
         if: ${{ inputs.ryd }}
