@@ -255,14 +255,14 @@ jobs:
           set -euo pipefail
           TOOLCHAIN_BIN="$THEOS/toolchain/linux/iphone/bin"
           SDK="$(find "$THEOS/sdks" -maxdepth 1 -type d -name 'iPhoneOS*.sdk' | sort -V | tail -n1)"
-          LD64="$(find "$THEOS/toolchain/linux/iphone" \\( -type f -o -type l \\) -name 'ld64.lld' -print -quit)"
+          LD64="$(find "$THEOS/toolchain/linux/iphone" -name 'ld64.lld' -print -quit)"
 
           test -x "$TOOLCHAIN_BIN/clang"
           test -x "$TOOLCHAIN_BIN/clang++"
           test -n "$SDK" && test -d "$SDK"
           test -n "$LD64" && test -x "$LD64" || {
             echo "::error::Theos Linux toolchain does not contain an executable ld64.lld."
-            find "$THEOS/toolchain/linux/iphone" -maxdepth 4 -type f -o -type l | head -100
+            find "$THEOS/toolchain/linux/iphone" -maxdepth 4 \( -type f -o -type l \) | head -100
             exit 1
           }
 
