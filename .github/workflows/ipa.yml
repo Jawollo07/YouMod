@@ -109,7 +109,7 @@ concurrency:
 jobs:
   build:
     name: Build IPA with tweaks
-    runs-on: ubuntu-latest
+    runs-on: macos-15
     permissions:
       contents: write
 
@@ -122,7 +122,6 @@ jobs:
       - name: Install MEGA downloader
         if: ${{ startsWith(inputs.ipa_url, 'https://mega.nz/') }}
         run: |
-          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
           brew install megatools
 
       - name: Download IPA from Mega share link
@@ -155,7 +154,6 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
           brew install make ldid
           echo "/home/linuxbrew/.linuxbrew/bin" >> $GITHUB_PATH
           echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
@@ -164,7 +162,6 @@ jobs:
       - name: Install Go
         if: ${{ inputs.gonerino }}
         run: |
-          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
           brew install go
 
       # Original from YTweaks
@@ -244,64 +241,6 @@ jobs:
       - name: Clone YTUHD
         if: ${{ inputs.ytuhd }}
         run: git clone --quiet --depth=1 --recurse-submodules https://github.com/PoomSmart/YTUHD.git
-
-      # YTUHD's upstream build scripts use Apple's xcrun, which is not present on Ubuntu.
-      # Resolve the iOS SDK and LLVM tools from the Theos installation instead.
-      - name: Prepare Linux xcrun compatibility for YTUHD
-        if: ${{ inputs.ytuhd }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/ios-toolchain-bin"
-          cat > "$RUNNER_TEMP/ios-toolchain-bin/ios-clang" <<'CLANG'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          args=()
-          while (($#)); do
-            case "$1" in
-              -arch) shift; [[ $# -gt 0 ]] && shift ;;
-              -miphoneos-version-min=*) shift ;;
-              -ios_version_min) shift; [[ $# -gt 0 ]] && shift ;;
-              *) args+=("$1"); shift ;;
-            esac
-          done
-          exec clang --target=arm64-apple-ios11.0 "${args[@]}"
-          CLANG
-          cat > "$RUNNER_TEMP/ios-toolchain-bin/ios-clang++" <<'CLANGXX'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          args=()
-          while (($#)); do
-            case "$1" in
-              -arch) shift; [[ $# -gt 0 ]] && shift ;;
-              -miphoneos-version-min=*) shift ;;
-              -ios_version_min) shift; [[ $# -gt 0 ]] && shift ;;
-              *) args+=("$1"); shift ;;
-            esac
-          done
-          exec clang++ --target=arm64-apple-ios11.0 "${args[@]}"
-          CLANGXX
-          cat > "$RUNNER_TEMP/ios-toolchain-bin/xcrun" <<'XCRUN'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          sdk="$(find "$THEOS/sdks" -maxdepth 1 -type d -name 'iPhoneOS*.sdk' | sort -V | tail -n 1)"
-          if [[ -z "$sdk" ]]; then
-            echo "No iPhoneOS SDK found under $THEOS/sdks" >&2
-            exit 1
-          fi
-          case "${@: -1}" in
-            --show-sdk-path) printf '%s\n' "$sdk" ;;
-            clang|as) printf '%s\n' "$RUNNER_TEMP/ios-toolchain-bin/ios-clang" ;;
-            clang++|ld) printf '%s\n' "$RUNNER_TEMP/ios-toolchain-bin/ios-clang++" ;;
-            ar) command -v llvm-ar || command -v ar ;;
-            ranlib) command -v llvm-ranlib || command -v ranlib ;;
-            strip) command -v llvm-strip || command -v strip ;;
-            nm) command -v llvm-nm || command -v nm ;;
-            *) echo "Unsupported xcrun request: $*" >&2; exit 2 ;;
-          esac
-          XCRUN
-          chmod +x "$RUNNER_TEMP/ios-toolchain-bin/"*
-          echo "$RUNNER_TEMP/ios-toolchain-bin" >> "$GITHUB_PATH"
-          # The upstream scripts use macOS-only sysctl to determine parallelism.
-          sed -i 's/sysctl -n hw.ncpu/nproc/g' YTUHD/vendor/build_libvpx.sh YTUHD/vendor/build_dav1d.sh
 
       - name: Clone Return-YouTube-Dislikes
         if: ${{ inputs.ryd }}
