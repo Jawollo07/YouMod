@@ -156,7 +156,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential fakeroot rsync curl perl zip git wget \
-            python3 python3-pip python3-venv pipx file unzip meson ninja-build llvm
+            python3 python3-pip python3-venv pipx file unzip meson ninja-build llvm ldid
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "THEOS=${{ github.workspace }}/theos" >> "$GITHUB_ENV"
 
@@ -246,6 +246,8 @@ jobs:
       # Theos' Linux toolchain provides an Apple-targeting Clang and ld64.lld.
       # Use it for YTUHD's upstream scripts instead of emulating Apple's tools
       # with the host Ubuntu compiler.
+      # Use the same Linux iOS toolchain that Theos itself uses.
+      # The wrappers provide an explicit Apple target and Theos' Mach-O linker.
       - name: Configure Linux iOS toolchain for YTUHD
         if: ${{ inputs.ytuhd }}
         shell: bash
@@ -253,18 +255,27 @@ jobs:
           set -euo pipefail
           TOOLCHAIN_BIN="$THEOS/toolchain/linux/iphone/bin"
           SDK="$(find "$THEOS/sdks" -maxdepth 1 -type d -name 'iPhoneOS*.sdk' | sort -V | tail -n1)"
+          LD64="$(find "$THEOS/toolchain/linux/iphone" \\( -type f -o -type l \\) -name 'ld64.lld' -print -quit)"
 
           test -x "$TOOLCHAIN_BIN/clang"
           test -x "$TOOLCHAIN_BIN/clang++"
           test -n "$SDK" && test -d "$SDK"
+          test -n "$LD64" && test -x "$LD64" || {
+            echo "::error::Theos Linux toolchain does not contain an executable ld64.lld."
+            find "$THEOS/toolchain/linux/iphone" -maxdepth 4 -type f -o -type l | head -100
+            exit 1
+          }
+
           echo "Using Theos Clang: $TOOLCHAIN_BIN/clang"
+          echo "Using Mach-O linker: $LD64"
           echo "Using iOS SDK: $SDK"
           "$TOOLCHAIN_BIN/clang" --version
+          echo "THEOS_LD64=$LD64" >> "$GITHUB_ENV"
 
           mkdir -p .fakebin
           cat > .fakebin/ios-clang <<'EOF'
           #!/usr/bin/env bash
-          set -e
+          set -euo pipefail
           args=()
           skip_arch=0
           for arg in "$@"; do
@@ -273,11 +284,11 @@ jobs:
             args+=("$arg")
           done
           exec "$THEOS/toolchain/linux/iphone/bin/clang" \
-            -target arm64-apple-ios11.0 -fuse-ld=lld "${args[@]}"
+            --target=arm64-apple-ios11.0 -fuse-ld="$THEOS_LD64" "${args[@]}"
           EOF
           cat > .fakebin/ios-clang++ <<'EOF'
           #!/usr/bin/env bash
-          set -e
+          set -euo pipefail
           args=()
           skip_arch=0
           for arg in "$@"; do
@@ -286,7 +297,7 @@ jobs:
             args+=("$arg")
           done
           exec "$THEOS/toolchain/linux/iphone/bin/clang++" \
-            -target arm64-apple-ios11.0 -fuse-ld=lld "${args[@]}"
+            --target=arm64-apple-ios11.0 -fuse-ld="$THEOS_LD64" "${args[@]}"
           EOF
           cat > .fakebin/xcrun <<'EOF'
           #!/usr/bin/env bash
@@ -294,24 +305,24 @@ jobs:
           TOOLCHAIN_BIN="$THEOS/toolchain/linux/iphone/bin"
           SDK="$(find "$THEOS/sdks" -maxdepth 1 -type d -name 'iPhoneOS*.sdk' | sort -V | tail -n1)"
           case " $* " in
-            *" --show-sdk-path "*) printf '%s\\n' "$SDK" ;;
-            *" --show-sdk-version "*) printf '%s\\n' "16.5" ;;
-            *" --find clang++ "*) printf '%s\\n' "$GITHUB_WORKSPACE/.fakebin/ios-clang++" ;;
-            *" --find clang "*) printf '%s\\n' "$GITHUB_WORKSPACE/.fakebin/ios-clang" ;;
+            *" --show-sdk-path "*) printf '%s\n' "$SDK" ;;
+            *" --show-sdk-version "*) basename "$SDK" | sed -E 's/^iPhoneOS([0-9.]+)\.sdk$/\1/' ;;
+            *" --find clang++ "*) printf '%s\n' "$GITHUB_WORKSPACE/.fakebin/ios-clang++" ;;
+            *" --find clang "*) printf '%s\n' "$GITHUB_WORKSPACE/.fakebin/ios-clang" ;;
             *" --find ar "*) command -v llvm-ar ;;
             *" --find strip "*) command -v llvm-strip ;;
             *" --find nm "*) command -v llvm-nm ;;
-            *" --find ld "*) find "$TOOLCHAIN_BIN" -maxdepth 1 -name 'ld64.lld' -print -quit ;;
+            *" --find ld "*) printf '%s\n' "$THEOS_LD64" ;;
             *) echo "Unsupported xcrun arguments: $*" >&2; exit 2 ;;
           esac
           EOF
           chmod +x .fakebin/ios-clang .fakebin/ios-clang++ .fakebin/xcrun
           echo "$GITHUB_WORKSPACE/.fakebin" >> "$GITHUB_PATH"
+          echo "$TOOLCHAIN_BIN" >> "$GITHUB_PATH"
 
-          # YTUHD's upstream scripts use macOS-only sysctl for CPU count.
+          # Upstream scripts use macOS-only sysctl and dav1d assumes Apple's xcrun.
           sed -i 's/sysctl -n hw.ncpu/nproc/g' YTUHD/vendor/build_libvpx.sh
           sed -i 's/sysctl -n hw.ncpu/nproc/g' YTUHD/vendor/build_dav1d.sh
-          # dav1d's Meson cross-file calls clang directly, unlike libvpx's xcrun-based script.
           sed -i "s/'clang', '-arch', 'arm64'/'ios-clang', '-arch', 'arm64'/g" YTUHD/vendor/build_dav1d.sh
           sed -i "s/'clang++', '-arch', 'arm64'/'ios-clang++', '-arch', 'arm64'/g" YTUHD/vendor/build_dav1d.sh
           sed -i "s/ar = 'ar'/ar = 'llvm-ar'/g" YTUHD/vendor/build_dav1d.sh
