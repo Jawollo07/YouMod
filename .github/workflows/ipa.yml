@@ -154,7 +154,7 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          brew install make ldid
+          brew install make ldid wget pipx
           echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
           echo "THEOS=${{ github.workspace }}/theos" >> $GITHUB_ENV
 
